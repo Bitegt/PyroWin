@@ -24,7 +24,7 @@ jobs:
           set -e
           mkdir -p runtime_build/rootfs assets dl_wine dl_proot
 
-          # 1. Базовая система Ubuntu 22.04 ARM64 (с репозиторием universe для Xvfb)
+          # 1. Базовая система Ubuntu 22.04 ARM64
           sudo debootstrap --arch=arm64 --components=main,universe jammy runtime_build/rootfs
           sudo chroot runtime_build/rootfs /bin/bash -c "
             apt-get update &&
@@ -34,7 +34,7 @@ jobs:
           sudo rm -rf runtime_build/rootfs/dev/*
           sudo mkdir -p runtime_build/rootfs/opt/wine runtime_build/rootfs/usr/local/bin
 
-          # 2. Кросс-компиляция Box64 под ARM64 из официальных исходников
+          # 2. Кросс-компиляция Box64 под ARM64
           gh repo clone ptitSeb/box64 box64_src -- --depth=1
           cmake -S box64_src -B box64_build \
             -DCMAKE_SYSTEM_NAME=Linux \
@@ -71,11 +71,17 @@ jobs:
 
       - name: Setup Android SDK & NDK
         run: |
-          SDK_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          SDKMGR=$(find "$SDK_DIR/cmdline-tools" -type f -name "sdkmanager" | head -n 1)
-          [ -d "/usr/lib/jvm/temurin-17-jdk-amd64" ] && export JAVA_HOME="/usr/lib/jvm/temurin-17-jdk-amd64"
-          (yes || true) | "$SDKMGR" --sdk_root="$SDK_DIR" "ndk;25.2.9519653" "build-tools;34.0.0" "platforms;android-34"
-          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> $GITHUB_ENV
+          SDK_DIR="/opt/android-sdk"
+          sudo mkdir -p "$SDK_DIR"
+          sudo chown -R $USER:$USER "$SDK_DIR"
+          SDKMGR=$(find /usr/local/lib/android -type f -name "sdkmanager" 2>/dev/null | head -n 1)
+          if [ -z "$SDKMGR" ]; then
+            sudo apt-get install -y sdkmanager
+            SDKMGR="sdkmanager"
+          fi
+          (yes || true) | "$SDKMGR" --sdk_root="$SDK_DIR" --licenses
+          "$SDKMGR" --sdk_root="$SDK_DIR" "platforms;android-28" "build-tools;34.0.0" "ndk;25.2.9519653"
+          echo "ANDROID_HOME=$SDK_DIR" >> $GITHUB_ENV
           echo "ANDROID_NDK_ROOT=$SDK_DIR/ndk/25.2.9519653" >> $GITHUB_ENV
 
       - name: Setup Rust Toolchain
