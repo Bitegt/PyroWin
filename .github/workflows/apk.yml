@@ -14,14 +14,14 @@ jobs:
       - name: Install tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y debootstrap qemu-user-static binfmt-support xz-utils
+          sudo apt-get install -y debootstrap qemu-user-binfmt binfmt-support xz-utils
 
       - name: Build ARM64 Runtime
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p runtime_build/rootfs assets
-          sudo qemu-debootstrap --arch=arm64 jammy runtime_build/rootfs
+          sudo debootstrap --arch=arm64 jammy runtime_build/rootfs
           sudo chroot runtime_build/rootfs /bin/bash -c "
             apt-get update &&
             DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xvfb xauth libfreetype6 libfontconfig1 libgl1 ca-certificates &&
