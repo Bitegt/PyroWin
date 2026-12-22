@@ -14,7 +14,7 @@ jobs:
       - name: Install tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y debootstrap qemu-user-binfmt binfmt-support xz-utils
+          sudo apt-get install -y debootstrap qemu-user-binfmt binfmt-support xz-utils cmake gcc-aarch64-linux-gnu
 
       - name: Build ARM64 Runtime
         env:
@@ -23,27 +23,32 @@ jobs:
           mkdir -p runtime_build/rootfs assets dl_wine dl_proot
           sudo debootstrap --arch=arm64 --components=main,universe jammy runtime_build/rootfs
 
-          # Клонируем только метаданные репозитория box64-debs и забираем один последний arm64 .deb
-          gh repo clone ryanfortner/box64-debs dl_box -- --depth=1 --filter=blob:none --no-checkout
-          DEB_FILE=$(git -C dl_box ls-tree -r --name-only HEAD | grep -E "box64-generic-arm.*arm64\.deb$" | sort -V | tail -n 1)
-          git -C dl_box checkout HEAD -- "$DEB_FILE"
-          cp "dl_box/$DEB_FILE" runtime_build/rootfs/tmp/box64.deb
-
           sudo chroot runtime_build/rootfs /bin/bash -c "
             apt-get update &&
-            DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xvfb xauth libfreetype6 libfontconfig1 libgl1 ca-certificates /tmp/box64.deb &&
-            rm -f /tmp/box64.deb &&
+            DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xvfb xauth libfreetype6 libfontconfig1 libgl1 ca-certificates &&
             apt-get clean && rm -rf /var/lib/apt/lists/* /usr/share/doc/* /usr/share/man/*
           "
           sudo rm -rf runtime_build/rootfs/dev/*
-          sudo mkdir -p runtime_build/rootfs/opt/wine
+          sudo mkdir -p runtime_build/rootfs/opt/wine runtime_build/rootfs/usr/local/bin
 
-          # Скачиваем Wine64
+          # 1. Кросс-компиляция Box64 под ARM64 из официальных исходников
+          gh repo clone ptitSeb/box64 box64_src -- --depth=1
+          cmake -S box64_src -B box64_build \
+            -DCMAKE_SYSTEM_NAME=Linux \
+            -DCMAKE_SYSTEM_PROCESSOR=aarch64 \
+            -DCMAKE_C_COMPILER=aarch64-linux-gnu-gcc \
+            -DARM_DYNAREC=ON \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build box64_build -j$(nproc)
+          sudo cp box64_build/box64 runtime_build/rootfs/usr/local/bin/box64
+          sudo chmod +x runtime_build/rootfs/usr/local/bin/box64
+
+          # 2. Скачиваем Wine64
           gh release download -R Kron4ek/Wine-Builds -p "*amd64.tar.xz" -D dl_wine
           WINE_FILE=$(ls dl_wine/*.tar.xz | head -n 1)
           sudo tar -xJf "$WINE_FILE" -C runtime_build/rootfs/opt/wine --strip-components=1
 
-          # Скачиваем proot и loader для Android ARM64
+          # 3. Скачиваем proot и loader для Android ARM64
           gh release download -R green-green-avk/build-proot-android -p "*arm64*" -D dl_proot || true
           for f in dl_proot/*; do
             case "$f" in
@@ -58,7 +63,7 @@ jobs:
 
           sudo chown -R $USER:$USER runtime_build
           GZIP=-3 tar -czf assets/purowin-runtime.tar.gz -C runtime_build .
-          sudo rm -rf runtime_build dl_box dl_wine dl_proot
+          sudo rm -rf runtime_build box64_src box64_build dl_wine dl_proot
 
       - uses: android-actions/setup-android@v3
       - run: sdkmanager "ndk;25.2.9519653" "build-tools;34.0.0" "platforms;android-34"
@@ -75,4 +80,3 @@ jobs:
         with:
           name: PuroWin-APK
           path: target/**/apk/*.apk
-
