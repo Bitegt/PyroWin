@@ -1,6 +1,7 @@
-use std::{fs, io, path::{Path, PathBuf}, process::{Child, Command, Stdio}};
+use std::{fs, io::{self, Cursor}, path::{Path, PathBuf}, process::{Child, Command, Stdio}};
 
-pub const ARCHIVE: &str = "/sdcard/Download/purowin-runtime.tar.gz";
+// Вшиваем архив прямо в APK при сборке на GitHub
+static EMBEDDED_ARCHIVE: &[u8] = include_bytes!("../assets/purowin-runtime.tar.gz");
 
 // Встроенный дисплей: Xvfb рисует в файл, приложение его показывает.
 const SCRIPT: &str = r#"rm -f /tmp/.X0-lock /tmp/.X11-unix/X0; mkdir -p /tmp/fb
@@ -13,11 +14,27 @@ pub fn installed(data: &Path) -> bool {
 
 pub fn install(data: &Path) -> io::Result<()> {
     let dir = data.join("runtime");
-    let file = fs::File::open(ARCHIVE)?;
-    let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(file));
-    tar.set_preserve_permissions(true);
+    let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(Cursor::new(EMBEDDED_ARCHIVE)));
+    
+    // Важно для Android: не пытаться менять владельца файлов (chown), иначе будет ошибка
+    tar.set_preserve_permissions(false);
+    tar.set_unpack_xattrs(false);
+    
     fs::create_dir_all(dir.join("tmp"))?;
     tar.unpack(&dir)?;
+
+    // Выдаем права на запуск самому proot, loader и бинарникам внутри rootfs
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for bin in ["proot", "loader"] {
+            let p = dir.join(bin);
+            if p.exists() {
+                let _ = fs::set_permissions(&p, fs::Permissions::from_mode(0o755));
+            }
+        }
+    }
+
     fs::write(dir.join(".ready"), "")
 }
 
