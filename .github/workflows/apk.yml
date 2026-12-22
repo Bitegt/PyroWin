@@ -1,0 +1,64 @@
+name: Build PuroWin APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y debootstrap qemu-user-static binfmt-support curl jq xz-utils
+
+      - name: Build ARM64 Runtime
+        run: |
+          mkdir -p runtime_build/rootfs assets
+          MIRROR="http://ports."
+          MIRROR="${MIRROR}https://ubuntu.com"
+          sudo qemu-debootstrap --arch=arm64 jammy runtime_build/rootfs "$MIRROR"
+          sudo chroot runtime_build/rootfs /bin/bash -c "
+            apt-get update &&
+            DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xvfb xauth libfreetype6 libfontconfig1 libgl1 ca-certificates &&
+            apt-get clean && rm -rf /var/lib/apt/lists/*
+          "
+          sudo mkdir -p runtime_build/rootfs/opt/wine runtime_build/rootfs/usr/local/bin
+
+          GH="https://api."
+          GH="${GH}https://github.com"
+
+          BOX_URL=$(curl -s "$GH/ptitSeb/box64/releases/latest" | jq -r '.assets[] | select(.name | test("ARM64.*tar\\.gz$")) | .browser_download_url' | head -n 1)
+          curl -L "$BOX_URL" -o box64.tar.gz
+          sudo tar -xzf box64.tar.gz -C runtime_build/rootfs/usr/local/bin/
+
+          WINE_URL=$(curl -s "$GH/Kron4ek/Wine-Builds/releases/latest" | jq -r '.assets[] | select(.name | test("amd64\\.tar\\.xz$")) | .browser_download_url' | head -n 1)
+          curl -L "$WINE_URL" -o wine.tar.xz
+          sudo tar -xJf wine.tar.xz -C runtime_build/rootfs/opt/wine --strip-components=1
+
+          PROOT_URL=$(curl -s "$GH/proot-me/proot/releases/latest" | jq -r '.assets[] | select(.name | test("aarch64")) | .browser_download_url' | head -n 1)
+          curl -L "$PROOT_URL" -o runtime_build/proot
+          chmod +x runtime_build/proot
+
+          sudo chown -R $USER:$USER runtime_build
+          tar -czf assets/purowin-runtime.tar.gz -C runtime_build .
+          sudo rm -rf runtime_build
+
+      - uses: android-actions/setup-android@v3
+      - run: sdkmanager "ndk;25.2.9519653" "build-tools;34.0.0" "platforms;android-34"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - run: cargo install cargo-apk
+      - name: Build APK
+        env:
+          ANDROID_NDK_ROOT: ${{ env.ANDROID_SDK_ROOT }}/ndk/25.2.9519653
+        run: cargo apk build --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PuroWin-APK
+          path: target/release/apk/*.apk
