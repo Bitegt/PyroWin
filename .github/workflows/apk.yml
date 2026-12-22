@@ -14,14 +14,14 @@ jobs:
       - name: Install tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y debootstrap qemu-user-static binfmt-support curl jq xz-utils
+          sudo apt-get install -y debootstrap qemu-user-static binfmt-support xz-utils
 
       - name: Build ARM64 Runtime
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p runtime_build/rootfs assets
-          MIRROR="http://ports."
-          MIRROR="${MIRROR}https://ubuntu.com"
-          sudo qemu-debootstrap --arch=arm64 jammy runtime_build/rootfs "$MIRROR"
+          sudo qemu-debootstrap --arch=arm64 jammy runtime_build/rootfs
           sudo chroot runtime_build/rootfs /bin/bash -c "
             apt-get update &&
             DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xvfb xauth libfreetype6 libfontconfig1 libgl1 ca-certificates &&
@@ -29,19 +29,13 @@ jobs:
           "
           sudo mkdir -p runtime_build/rootfs/opt/wine runtime_build/rootfs/usr/local/bin
 
-          GH="https://api."
-          GH="${GH}https://github.com"
-
-          BOX_URL=$(curl -s "$GH/ptitSeb/box64/releases/latest" | jq -r '.assets[] | select(.name | test("ARM64.*tar\\.gz$")) | .browser_download_url' | head -n 1)
-          curl -L "$BOX_URL" -o box64.tar.gz
+          gh release download -R ptitSeb/box64 -p "*ARM64*.tar.gz" -O box64.tar.gz
           sudo tar -xzf box64.tar.gz -C runtime_build/rootfs/usr/local/bin/
 
-          WINE_URL=$(curl -s "$GH/Kron4ek/Wine-Builds/releases/latest" | jq -r '.assets[] | select(.name | test("amd64\\.tar\\.xz$")) | .browser_download_url' | head -n 1)
-          curl -L "$WINE_URL" -o wine.tar.xz
+          gh release download -R Kron4ek/Wine-Builds -p "*amd64.tar.xz" -O wine.tar.xz
           sudo tar -xJf wine.tar.xz -C runtime_build/rootfs/opt/wine --strip-components=1
 
-          PROOT_URL=$(curl -s "$GH/proot-me/proot/releases/latest" | jq -r '.assets[] | select(.name | test("aarch64")) | .browser_download_url' | head -n 1)
-          curl -L "$PROOT_URL" -o runtime_build/proot
+          gh release download -R proot-me/proot -p "*aarch64*" -O runtime_build/proot
           chmod +x runtime_build/proot
 
           sudo chown -R $USER:$USER runtime_build
