@@ -96,7 +96,8 @@ jobs:
       - name: Build Release APK
         env:
           CARGO_BUILD_JOBS: 2
-        run: cargo apk build
+        run: cargo apk build --lib
+
 
       - name: Upload PuroWin APK
         uses: actions/upload-artifact@v4
