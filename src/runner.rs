@@ -1,4 +1,6 @@
 use std::{fs, io::{self, Cursor}, path::{Path, PathBuf}, process::{Child, Command, Stdio}};
+pub const ARCHIVE: &str = "Вшито в APK";
+
 
 // Вшиваем архив прямо в APK при сборке на GitHub
 static EMBEDDED_ARCHIVE: &[u8] = include_bytes!("../assets/purowin-runtime.tar.gz");
