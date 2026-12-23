@@ -82,6 +82,7 @@ jobs:
           (yes || true) | "$SDKMGR" --sdk_root="$SDK_DIR" --licenses
           "$SDKMGR" --sdk_root="$SDK_DIR" "platforms;android-28" "build-tools;34.0.0" "ndk;25.2.9519653"
           echo "ANDROID_HOME=$SDK_DIR" >> $GITHUB_ENV
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> $GITHUB_ENV
           echo "ANDROID_NDK_ROOT=$SDK_DIR/ndk/25.2.9519653" >> $GITHUB_ENV
 
       - name: Setup Rust Toolchain
