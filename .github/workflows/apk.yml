@@ -24,17 +24,24 @@ jobs:
           set -e
           mkdir -p runtime_build/rootfs assets dl_wine dl_proot
 
-          # 1. Базовая система Ubuntu 22.04 ARM64
-          sudo debootstrap --arch=arm64 --components=main,universe jammy runtime_build/rootfs
+          sudo debootstrap --arch=arm64 --variant=minbase --components=main,universe jammy runtime_build/rootfs
           sudo chroot runtime_build/rootfs /bin/bash -c "
             apt-get update &&
-            DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xvfb xauth libfreetype6 libfontconfig1 libgl1 ca-certificates &&
-            apt-get clean && rm -rf /var/lib/apt/lists/* /usr/share/doc/* /usr/share/man/*
+            DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+              xvfb xauth ca-certificates libfreetype6 libfontconfig1 \
+              libx11-6 libxext6 libxrender1 libxrandr2 libxi6 libxcursor1 libxinerama1 libxfixes3 \
+              libgl1 libgl1-mesa-dri libvulkan1 &&
+            apt-get clean && rm -rf /var/lib/apt/lists/* /usr/share/doc/* /usr/share/man/* /usr/share/locale/*
           "
+          DRI_DIR="runtime_build/rootfs/usr/lib/aarch64-linux-gnu/dri"
+          if [ -f "$DRI_DIR/swrast_dri.so" ]; then
+            sudo cp -L "$DRI_DIR/swrast_dri.so" /tmp/swrast_dri.so
+            sudo rm -rf "$DRI_DIR"/*
+            sudo mv /tmp/swrast_dri.so "$DRI_DIR/swrast_dri.so"
+          fi
           sudo rm -rf runtime_build/rootfs/dev/*
-          sudo mkdir -p runtime_build/rootfs/opt/wine runtime_build/rootfs/usr/local/bin
+          sudo mkdir -p runtime_build/rootfs/dev/shm runtime_build/rootfs/opt/wine runtime_build/rootfs/usr/local/bin
 
-          # 2. Кросс-компиляция Box64 под ARM64
           gh repo clone ptitSeb/box64 box64_src -- --depth=1
           cmake -S box64_src -B box64_build \
             -DCMAKE_SYSTEM_NAME=Linux \
@@ -43,15 +50,15 @@ jobs:
             -DARM_DYNAREC=ON \
             -DCMAKE_BUILD_TYPE=Release
           cmake --build box64_build -j$(nproc)
+          aarch64-linux-gnu-strip box64_build/box64
           sudo cp box64_build/box64 runtime_build/rootfs/usr/local/bin/box64
           sudo chmod +x runtime_build/rootfs/usr/local/bin/box64
 
-          # 3. Загрузка и распаковка Wine64
           gh release download -R Kron4ek/Wine-Builds -p "*amd64.tar.xz" -D dl_wine
           WINE_FILE=$(ls dl_wine/*.tar.xz | head -n 1)
           sudo tar -xJf "$WINE_FILE" -C runtime_build/rootfs/opt/wine --strip-components=1
+          sudo rm -rf runtime_build/rootfs/opt/wine/include runtime_build/rootfs/opt/wine/share/man
 
-          # 4. Загрузка статического proot и loader для Android ARM64
           gh release download -R green-green-avk/build-proot-android -p "*arm64*" -D dl_proot || true
           for f in dl_proot/*; do
             case "$f" in
@@ -60,13 +67,17 @@ jobs:
           done
           PROOT_BIN=$(find dl_proot -type f -name "*proot*" ! -name "*loader*" ! -name "*.tar*" | head -n 1)
           LOADER_BIN=$(find dl_proot -type f -name "*loader*" | head -n 1)
-          [ -n "$PROOT_BIN" ] && cp "$PROOT_BIN" runtime_build/proot
-          [ -n "$LOADER_BIN" ] && cp "$LOADER_BIN" runtime_build/loader
-          chmod +x runtime_build/proot runtime_build/loader 2>/dev/null || true
+          TALLOC_BIN=$(find dl_proot -type f -name "*talloc*" | head -n 1)
+          [ -n "$PROOT_BIN" ] && cp -L "$PROOT_BIN" runtime_build/proot
+          [ -n "$LOADER_BIN" ] && cp -L "$LOADER_BIN" runtime_build/loader
+          if [ -n "$TALLOC_BIN" ]; then
+            cp -L "$TALLOC_BIN" runtime_build/libtalloc.so.2
+            cp -L "$TALLOC_BIN" runtime_build/libtalloc.so
+          fi
+          chmod +x runtime_build/proot runtime_build/loader runtime_build/libtalloc* 2>/dev/null || true
 
-          # 5. Упаковка готового рантайма в assets/purowin-runtime.tar.gz
           sudo chown -R $USER:$USER runtime_build
-          GZIP=-3 tar -czf assets/purowin-runtime.tar.gz -C runtime_build .
+          GZIP=-9 tar --hard-dereference -czf assets/purowin-runtime.tar.gz -C runtime_build .
           sudo rm -rf runtime_build box64_src box64_build dl_wine dl_proot
 
       - name: Setup Android SDK & NDK
@@ -93,11 +104,10 @@ jobs:
       - name: Install cargo-apk
         run: cargo install cargo-apk
 
-      - name: Build Release APK
+      - name: Build APK
         env:
           CARGO_BUILD_JOBS: 2
         run: cargo apk build --lib
-
 
       - name: Upload PuroWin APK
         uses: actions/upload-artifact@v4
